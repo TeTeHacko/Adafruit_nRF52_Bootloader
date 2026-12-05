@@ -10,6 +10,7 @@
 # - SD_VERSION         : SoftDevice version e.g 6.0.0
 # - SD_HEX             : SoftDevice hex merged with the bootloader and written by flash-sd
 # - SIGNED_FW          : if bootloader will ONLY accept signed firmware
+# - APP_WRITES_SETTINGS: leave the settings page writable for a self-updating application
 # - SIGNED_FW_QX       : Qx for signed firmware verification
 # - SIGNED_FW_QY       : Qy for signed firmware verification
 # - DUALBANK_FW        : If bootloader will implement a dual bank feature to allow autorecover from failed
@@ -65,7 +66,7 @@ optional = $(if $($(1)),"-D$(1)=$($(1))")
 CMAKE_GENERATOR ?= Unix Makefiles
 CMAKE_ARGS = -G "$(CMAKE_GENERATOR)" -DBOARD=$(BOARD) "-DCROSS_COMPILE=$(CROSS_COMPILE)" "-DNRFUTIL:STRING=$(NRFUTIL)" \
   -DCMAKE_BUILD_TYPE=$(if $(filter 1,$(DEBUG)),Debug,MinSizeRel) \
-  $(foreach v,SIGNED_FW DUALBANK_FW FORCE_UF2 DEFAULT_TO_OTA_DFU,$(call flag,$(v))) \
+  $(foreach v,SIGNED_FW DUALBANK_FW FORCE_UF2 DEFAULT_TO_OTA_DFU APP_WRITES_SETTINGS,$(call flag,$(v))) \
   $(if $(USE_NFCT),-DUSE_NFCT=$(if $(filter yes,$(USE_NFCT)),ON,OFF)) \
   $(foreach v,SD_NAME SD_VERSION SD_HEX SIGNED_FW_QX SIGNED_FW_QY ANT_LICENSE_KEY TRACE_ETM,$(call optional,$(v)))
 

@@ -231,8 +231,15 @@ void bootloader_util_app_start(uint32_t start_addr) {
   // Protect MBR against user writes
   bootloader_util_flash_protect(0, MBR_SIZE);
 
+#ifdef APP_WRITES_SETTINGS
+  // Bootloader + MBR params only: the settings page stays writable for an application
+  // that updates itself in place and then records the new bank 0 CRC/size there (#382).
+  // A bad write there can only invalidate the app (-> DFU), never the bootloader.
+  const uint32_t area_size = BOOTLOADER_SETTINGS_ADDRESS - BOOTLOADER_REGION_START;
+#else
   // Size of the bootloader flash area to protect (Bootloader + MBR params + Bootloader settings)
   const uint32_t area_size = BOOTLOADER_SETTINGS_ADDRESS + CODE_PAGE_SIZE - BOOTLOADER_REGION_START;
+#endif
 
   // Protect bootloader code and params pages against user writes
   bootloader_util_flash_protect(BOOTLOADER_REGION_START, area_size);

@@ -28,6 +28,7 @@ set(TCRYPT_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/tinycrypt/lib)
 
 option(DEFAULT_TO_OTA_DFU "Default to OTA DFU instead of Serial DFU" OFF)
 option(SIGNED_FW "Enable signed firmware verification" OFF)
+option(APP_WRITES_SETTINGS "Leave the settings page out of the flash protection (app self-update)" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
 set(SIGNED_FW_QX "" CACHE STRING "Public key Qx (comma-separated bytes)")
@@ -211,6 +212,10 @@ endif ()
 
 if (FORCE_UF2)
   target_compile_definitions(bootloader PUBLIC FORCE_UF2)
+endif ()
+
+if (APP_WRITES_SETTINGS)
+  target_compile_definitions(bootloader PUBLIC APP_WRITES_SETTINGS)
 endif ()
 
 if (DEFAULT_TO_OTA_DFU)
