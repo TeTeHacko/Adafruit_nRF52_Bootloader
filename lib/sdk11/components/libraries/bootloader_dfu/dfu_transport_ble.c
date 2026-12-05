@@ -46,10 +46,10 @@
 #define DEVICE_NAME                          "AdaDFU"                                                /**< Name of device. Will be included in the advertising data. */
 #endif
 
-#define MIN_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(15, UNIT_1_25_MS))             /**< Minimum acceptable connection interval (11.25 milliseconds). */
-#define MAX_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(30, UNIT_1_25_MS))             /**< Maximum acceptable connection interval (15 milliseconds). */
-#define SLAVE_LATENCY                        4                                                       /**< Slave latency. */
-#define CONN_SUP_TIMEOUT                     MSEC_TO_UNITS(8000, UNIT_10_MS)                         /**< Connection supervisory timeout (4 seconds). */
+#define MIN_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(7.5, UNIT_1_25_MS))             /**< Minimum acceptable connection interval (7.5 milliseconds). */
+#define MAX_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(15, UNIT_1_25_MS))             /**< Maximum acceptable connection interval (15 milliseconds). */
+#define SLAVE_LATENCY                        0                                                       /**< Slave latency: 0, a DFU peer has data for every connection event. */
+#define CONN_SUP_TIMEOUT                     MSEC_TO_UNITS(8000, UNIT_10_MS)                         /**< Connection supervisory timeout (8 seconds). */
 #define SPEEDUP_FLASH_WRITES                 1 /**< Speedup FLASH writes by changing Softdevice local latency */
 
 #define APP_ADV_INTERVAL                     MSEC_TO_UNITS(25, UNIT_0_625_MS)                        /**< The advertising interval (25 ms.). */
@@ -790,16 +790,25 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
                 m_conn_handle    = p_ble_evt->evt.gap_evt.conn_handle;
                 m_is_advertising = false;
 
-                // Force changing the slave latency to try to improve transfer throughput (bandwidth)
-                //  But Android and IOS will override it with their minimum supported value
+                // Ask for a short interval without slave latency: the image is a stream of
+                // write commands, and with latency 4 at the 30 ms interval BlueZ grants,
+                // the peripheral listens only every 150 ms -- 2 kB/s with 244 B packets against
+                // 15 kB/s at 7.5-15 ms / latency 0 (XIAO nRF52840, measured 5. 12. 2026).
                 ble_gap_conn_params_t p_conn_params;
-                p_conn_params.min_conn_interval = p_ble_evt->evt.gap_evt.params.connected.conn_params.min_conn_interval;
-                p_conn_params.max_conn_interval = p_ble_evt->evt.gap_evt.params.connected.conn_params.max_conn_interval;
+                p_conn_params.min_conn_interval = MIN_CONN_INTERVAL;
+                p_conn_params.max_conn_interval = MAX_CONN_INTERVAL;
                 p_conn_params.slave_latency     = SLAVE_LATENCY;
-                p_conn_params.conn_sup_timeout  = p_ble_evt->evt.gap_evt.params.connected.conn_params.conn_sup_timeout;
+                // Our own supervision timeout, not the central's: BlueZ connects with
+                // 48.75 ms / 420 ms, and 420 ms with a nonzero latency is an invalid request
+                // ((1 + latency) * interval * 2 must stay below it).
+                p_conn_params.conn_sup_timeout  = CONN_SUP_TIMEOUT;
 
+                // Best effort only: the request fails with NRF_ERROR_BUSY while the PHY update
+                // that proc_ble() has just started is pending, or NRF_ERROR_INVALID_PARAM. An
+                // APP_ERROR_CHECK here resets the chip before the first connection event, so
+                // the central sees 0x3E (Connection Failed to be Established) and DFU never starts.
                 err_code = sd_ble_gap_conn_param_update(m_conn_handle, &p_conn_params);
-                APP_ERROR_CHECK(err_code);
+                (void) err_code;
 
             }
             break;
@@ -946,7 +955,8 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
         case BLE_GAP_EVT_DATA_LENGTH_UPDATE_REQUEST:
           // Let Softdevice decide the data length
           // ble_gap_data_length_params_t* param = &evt->evt.gap_evt.params.data_length_update_request.peer_params
-          APP_ERROR_CHECK( sd_ble_gap_data_length_update(m_conn_handle, NULL, NULL) );
+          // Not fatal: a failed reply leaves the default length, a reset kills the link.
+          (void) sd_ble_gap_data_length_update(m_conn_handle, NULL, NULL);
         break;
 
         case BLE_GAP_EVT_PHY_UPDATE_REQUEST:
@@ -966,7 +976,8 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
           att_mtu |= 3;
 
           PRINTF("GAP ATT MTU is changed to %d\r\n", att_mtu);
-          APP_ERROR_CHECK( sd_ble_gatts_exchange_mtu_reply(m_conn_handle, att_mtu) );
+          // Not fatal either: without the reply the client stays at MTU 23 (20 B packets).
+          (void) sd_ble_gatts_exchange_mtu_reply(m_conn_handle, att_mtu);
         }
         break;
 
