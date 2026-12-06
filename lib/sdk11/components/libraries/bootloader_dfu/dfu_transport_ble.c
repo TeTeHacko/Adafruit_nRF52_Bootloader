@@ -46,11 +46,12 @@
 #define DEVICE_NAME                          "AdaDFU"                                                /**< Name of device. Will be included in the advertising data. */
 #endif
 
-#define MIN_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(7.5, UNIT_1_25_MS))             /**< Minimum acceptable connection interval (7.5 milliseconds). */
-#define MAX_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(15, UNIT_1_25_MS))             /**< Maximum acceptable connection interval (15 milliseconds). */
+#define MIN_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(30, UNIT_1_25_MS))             /**< Minimum acceptable connection interval (30 milliseconds). */
+#define MAX_CONN_INTERVAL                    (uint16_t)(MSEC_TO_UNITS(30, UNIT_1_25_MS))             /**< Maximum acceptable connection interval (30 milliseconds). */
 #define SLAVE_LATENCY                        0                                                       /**< Slave latency: 0, a DFU peer has data for every connection event. */
 #define CONN_SUP_TIMEOUT                     MSEC_TO_UNITS(8000, UNIT_10_MS)                         /**< Connection supervisory timeout (8 seconds). */
-#define SPEEDUP_FLASH_WRITES                 1 /**< Speedup FLASH writes by changing Softdevice local latency */
+// SPEEDUP_FLASH_WRITES (local latency 50 during the START erase) stays off: with it the
+// peripheral sometimes went silent for the whole supervision timeout during the erase.
 
 #define APP_ADV_INTERVAL                     MSEC_TO_UNITS(25, UNIT_0_625_MS)                        /**< The advertising interval (25 ms.). */
 #define APP_ADV_TIMEOUT                      BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED                   /**< The advertising timeout in units of seconds. This is set to @ref BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED so that the advertisement is done as long as there there is a call to @ref dfu_transport_close function.*/
@@ -803,10 +804,10 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
                 m_conn_handle    = p_ble_evt->evt.gap_evt.conn_handle;
                 m_is_advertising = false;
 
-                // Ask for a short interval without slave latency: the image is a stream of
-                // write commands, and with latency 4 at the 30 ms interval BlueZ grants,
-                // the peripheral listens only every 150 ms -- 2 kB/s with 244 B packets against
-                // 15 kB/s at 7.5-15 ms / latency 0 (XIAO nRF52840, measured 5. 12. 2026).
+                // Ask for 30 ms without slave latency: the image is a stream of write commands,
+                // and with latency the peripheral listens only every (1 + latency) intervals.
+                // Not shorter: a connection event may last BLEGAP_EVENT_LENGTH (15 ms), and the
+                // flash writes need the rest of the interval.
                 ble_gap_conn_params_t p_conn_params;
                 p_conn_params.min_conn_interval = MIN_CONN_INTERVAL;
                 p_conn_params.max_conn_interval = MAX_CONN_INTERVAL;
