@@ -262,7 +262,10 @@ static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t * p_data)
                 {
                     err_code = sd_ble_gap_disconnect(m_conn_handle,
                                                      BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-                    APP_ERROR_CHECK(err_code);
+                    if (err_code != NRF_ERROR_INVALID_STATE) // peer already closing the link
+                    {
+                        APP_ERROR_CHECK(err_code);
+                    }
                 }
             }
             else
@@ -879,7 +882,10 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
             {
                 err_code = sd_ble_gap_disconnect(m_conn_handle,
                                                  BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-                APP_ERROR_CHECK(err_code);
+                if (err_code != NRF_ERROR_INVALID_STATE) // peer already closing the link
+                {
+                    APP_ERROR_CHECK(err_code);
+                }
             }
             break;
 
@@ -1108,6 +1114,7 @@ uint32_t dfu_transport_ble_update_start(void)
     uint32_t err_code;
 
     m_tear_down_in_progress = false;
+    m_activate_pending      = false;
     m_pkt_type              = PKT_TYPE_INVALID;
 
     dfu_register_callback(dfu_cb_handler);
@@ -1154,9 +1161,13 @@ uint32_t dfu_transport_ble_close()
 
     if (IS_CONNECTED())
     {
-        // Disconnect from peer.
+        // Disconnect from peer. NRF_ERROR_INVALID_STATE: the peer is already closing the
+        // link (e.g. right after ACTIVATE); BLE_GAP_EVT_DISCONNECTED still follows.
         err_code = sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-        APP_ERROR_CHECK(err_code);
+        if (err_code != NRF_ERROR_INVALID_STATE)
+        {
+            APP_ERROR_CHECK(err_code);
+        }
     }
     else
     {
