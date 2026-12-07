@@ -42,7 +42,8 @@ mast. Details are in the PR descriptions.
 
 ## Releases
 
-https://git.rfa.cz/tth-pub/nrf52-bootloader/releases, per board (`xiao_nrf52840_ble`,
+https://git.rfa.cz/tth-pub/nrf52-bootloader/releases (mirrored with the signed packages to
+https://github.com/TeTeHacko/Adafruit_nRF52_Bootloader/releases), per board (`xiao_nrf52840_ble`,
 `xiao_nrf52840_ble_sense`, `sensecap_solar_p1`), all with `APP_WRITES_SETTINGS`:
 
 - `<board>.zip`: SoftDevice + bootloader DFU package (serial or BLE DFU),
