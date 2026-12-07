@@ -1,3 +1,76 @@
+# TTH fork of the Adafruit nRF52 Bootloader
+
+The bootloader of a small MeshCore fleet: XIAO nRF52840 bench boards, openHop modem
+boards and SenseCAP Solar Node P1 repeaters on masts. The default branch
+`tth/app-writable-settings` is upstream `master` plus the changes below; releases are
+the tags `0.11.0-tthN`. Home: https://git.rfa.cz/tth-pub/nrf52-bootloader, mirrored to
+https://github.com/TeTeHacko/Adafruit_nRF52_Bootloader. Upstream's own workflows are
+disabled here; everything that can go upstream is offered there as a PR.
+
+## Why a fork
+
+- **Updates go over BLE.** A mast has no USB within reach, so BLE OTA DFU must work from
+  Linux (BlueZ) and Android, must survive a dropped link, and a node left without an app
+  must still be reachable over BLE. 0.10/0.11 reset on connect from BlueZ
+  ([#425](https://github.com/adafruit/Adafruit_nRF52_Bootloader/issues/425)) and could
+  leave a fully received, validated image without a running app
+  ([#426](https://github.com/adafruit/Adafruit_nRF52_Bootloader/issues/426)).
+- **The application updates itself in place** (firmware delta over the mesh) and records
+  the new image in the bootloader settings page. 0.11's flash protection (ACL) covers that
+  page, so it has to stay writable.
+
+## What differs from upstream
+
+| change | upstream | in this fork |
+|---|---|---|
+| Buttonless OTA app jump through a reset (the ACL stays armed after a soft jump, [#399](https://github.com/adafruit/Adafruit_nRF52_Bootloader/issues/399)) | open PR [#407](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/407) | merged |
+| No reset on a rejected connection parameter update, data length or MTU reply (BlueZ connects, #425) | open PR [#427](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/427) | yes |
+| Activate the image once the link is down; inactivity timer stopped on ACTIVATE (#426) | open PR [#428](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/428) | yes |
+| Notifying a peer that is gone is not an error (no reset with the app already erased) | open PR [#429](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/429) | yes |
+| Ask for 30 ms without slave latency, no local latency during the erase (DFU about 2.4x faster) | open PR [#430](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/430) | yes |
+| `OTA_DFU_ONLY_WITHOUT_APP`: with `DEFAULT_TO_OTA_DFU`, only a missing app selects BLE OTA, USB requests stay on USB | open PR [#423](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/423) | merged; on for `sensecap_solar_p1` only |
+| `APP_WRITES_SETTINGS` (make/CMake option, off by default): the settings page stays out of the flash protection, the bootloader code and MBR params stay protected | - | yes |
+| Reset after a BLE OTA session instead of jumping straight into the app (an app started on the leftover SoftDevice/radio state can hang or come up with dead peripherals; as axxlabs `fb5332a`) | - | yes |
+| Board `sensecap_solar_p1` (LED P0.19, button P1.01; the XIAO definition's OTA button P0.03 is the LoRa DIO1 on this board), pins as in oltaco's OTAFIX fork | - | yes |
+| Release workflow `.gitea/workflows/tth-release.yml` | - | yes |
+
+The BLE DFU changes were tested on XIAO nRF52840 boards and a SenseCAP Solar node: a
+5-hour soak of 148 DFUs from BlueZ (20 of them cut off on purpose, all recovered over
+BLE), DFUs from Android 9 (nRF Connect), and the bootloader swap itself over BLE from
+oltaco's OTAFIX 2.2 to `0.11.0-tth3`, on the bench (state checked over SWD) and then on a
+mast. Details are in the PR descriptions.
+
+## Releases
+
+https://git.rfa.cz/tth-pub/nrf52-bootloader/releases, per board (`xiao_nrf52840_ble`,
+`xiao_nrf52840_ble_sense`, `sensecap_solar_p1`), all with `APP_WRITES_SETTINGS`:
+
+- `<board>.zip`: SoftDevice + bootloader DFU package (serial or BLE DFU),
+- `<board>.hex`: SoftDevice + bootloader for a programmer,
+- `<board>.bl.bin`: the bootloader alone, as it sits at `0xF4000` (SWD),
+- `<board>.locked.*`: the same built with `SIGNED_FW`: no UF2, takes only signed
+  packages; `.locked.update.uf2` moves an unlocked UF2 bootloader to it.
+
+The signed copies (`<board>[.locked].blsigned.zip`, the only packages a locked board
+accepts) and a signed `SHA256SUMS` are in the releases `nrf52-bootloader-<tag>` of
+https://git.rfa.cz/tth-pub/fw-signing.
+
+## Updating the bootloader
+
+A SoftDevice + bootloader package invalidates the application: put the app back
+afterwards.
+
+- **USB:** from the bootloader's serial port,
+  `adafruit-nrfutil dfu serial -pkg <board>.zip -p <port> -b 115200 --singlebank`.
+- **BLE:** legacy DFU of `<board>.zip` with START type 3 (SoftDevice + bootloader), e.g.
+  the Nordic DFU library (nRF Connect). `sensecap_solar_p1` then comes up in BLE OTA
+  (`AdaDFU`, at the app's address + 1) and takes the application the same way; the XIAO
+  builds come up in USB DFU.
+- **SWD:** after `reset halt` (the ACL is cleared only by a reset), write `<board>.bl.bin`
+  at `0xF4000`; read the settings page (`0xFF000`) first and keep it.
+
+---
+
 # Adafruit nRF52 Bootloader
 
 [![Build Status](https://github.com/adafruit/Adafruit_nRF52_Bootloader/workflows/Build/badge.svg)](https://github.com/adafruit/Adafruit_nRF52_Bootloader/actions)
