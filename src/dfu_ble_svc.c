@@ -39,6 +39,7 @@
  */
 
 #include "dfu_ble_svc.h"
+#include <stddef.h>
 #include <string.h>
 #include "nrf_error.h"
 #include "crc16.h"
@@ -48,8 +49,24 @@
   static uint16_t            m_peer_data_crc __attribute__((section("NoInit"), zero_init));        /**< CRC variable to ensure the integrity of the peer data provided. */
 
 #elif defined ( __GNUC__ )
-  __attribute__((section(".noinit"))) static dfu_ble_peer_data_t m_peer_data;                      /**< This variable should be placed in a non initialized RAM section in order to be valid upon soft reset from application into bootloader. */
-  __attribute__((section(".noinit"))) static uint16_t            m_peer_data_crc;                  /**< CRC variable to ensure the integrity of the peer data provided. */
+  // The application (Bluefruit BLEDfu) writes the peer data at the start of
+  // .noinit (0x20007F80) and its CRC16 right after it, at offset 60. Two separate
+  // .noinit variables leave their order to the compiler: GCC placed the CRC
+  // first (CRC at 0x20007F80, data at 0x20007F82), so the CRC never matched,
+  // the bond was dropped and the bootloader advertised on MAC+1 after every
+  // buttonless DFU. One struct fixes the layout (oltaco/OTAFIX#63, devttys1).
+  typedef struct
+  {
+    dfu_ble_peer_data_t data;
+    uint16_t            crc;
+  } dfu_ble_peer_shared_t;
+
+  _Static_assert(sizeof(dfu_ble_peer_data_t) == 60, "Bluefruit BLEDfu writes 60 bytes of peer data");
+  _Static_assert(offsetof(dfu_ble_peer_shared_t, crc) == 60, "Bluefruit BLEDfu puts the CRC at offset 60");
+
+  __attribute__((section(".noinit"))) static dfu_ble_peer_shared_t m_peer_shared;                  /**< Peer data and its CRC, in the layout the application writes them, valid upon soft reset from application into bootloader. */
+  #define m_peer_data     (m_peer_shared.data)
+  #define m_peer_data_crc (m_peer_shared.crc)
 
 #elif defined ( __ICCARM__ )
   __no_init static dfu_ble_peer_data_t m_peer_data     @ 0x20003F80;                               /**< This variable should be placed in a non initialized RAM section in order to be valid upon soft reset from application into bootloader. */
