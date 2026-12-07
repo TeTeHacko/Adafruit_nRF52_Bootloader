@@ -2,7 +2,7 @@
 
 The bootloader of a small MeshCore fleet: XIAO nRF52840 bench boards, openHop modem
 boards and SenseCAP Solar Node P1 repeaters on masts. The default branch
-`tth/app-writable-settings` is upstream `master` plus the changes below; releases are
+`tth/stable` is upstream `master` plus the changes below; releases are
 the tags `0.11.0-tthN`. Home: https://git.rfa.cz/tth-pub/nrf52-bootloader, mirrored to
 https://github.com/TeTeHacko/Adafruit_nRF52_Bootloader. Upstream's own workflows are
 disabled here; everything that can go upstream is offered there as a PR.
