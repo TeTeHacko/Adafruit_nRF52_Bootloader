@@ -1,0 +1,223 @@
+# TTH fork only (git.rfa.cz/tth-pub/nrf52-bootloader); skipped anywhere else.
+#
+# Builds the bootloader of our fleet from a tag (0.11.0-tthN) and publishes it
+# as a release of that tag, UNSIGNED: signing is done by tth/fw-signing (it
+# holds the keys and nothing else). No secret is used here.
+#
+# Per board <b> (with APP_WRITES_SETTINGS: the app's OTA writes the settings page):
+#   <b>.zip              DFU package, SoftDevice + bootloader
+#   <b>.hex              bootloader + SoftDevice (SWD)
+#   <b>.bl.bin           the bootloader alone, as it sits at 0xF4000 (SWD; the
+#                        .zip's sd_bl.bin is SoftDevice FIRST)
+#   <b>.locked.*         the same set built with SIGNED_FW: no UF2, takes only
+#                        DFU packages signed with the key of BL_PUBKEY below
+#   <b>.locked.update.uf2  self-update that moves an unlocked UF2 bootloader to it
+#   manifest.json, SHA256SUMS
+# tth/fw-signing then adds <b>[.locked].blsigned.zip (the only way a LOCKED
+# board takes a new bootloader) and signs SHA256SUMS.
+#
+# Toolchain as upstream CI: arm-gcc 12.3 (xPack via PlatformIO's package),
+# adafruit-nrfutil 0.5.3.post16. A release is immutable: building a tag that
+# already has one fails unless `replace` is set.
+name: tth-release
+
+"on":
+  push:
+    tags: ["*-tth*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "tag to build (0.11.0-tthN)"
+        required: true
+      boards:
+        description: "boards (src/boards/<b>), space separated"
+        required: false
+        default: "xiao_nrf52840_ble xiao_nrf52840_ble_sense"
+      replace:
+        description: "replace an existing release of this tag"
+        required: false
+        default: "false"
+
+concurrency:
+  group: tth-release
+  cancel-in-progress: false
+
+env:
+  GITEA: https://git.rfa.cz
+  ARM_GCC: platformio/toolchain-gccarmnoneeabi@1.120301.0
+  DEFAULT_BOARDS: "xiao_nrf52840_ble xiao_nrf52840_ble_sense"
+  # public half of BL_SIGNING_KEY = keys/bl_allowed_key of tth/fw-signing (X || Y hex)
+  BL_PUBKEY: 3f29c2f3eb7f3977504cde2148afbdeb656c6ab1bb77d33cf16868bdb79cae203d43bea9105eebf120a0ec447476e93f2ffd36c85535ee92358c77f8f481053d
+
+jobs:
+  release:
+    if: github.repository == 'tth-pub/nrf52-bootloader'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag
+        id: tag
+        env:
+          IN_TAG: ${{ github.event.inputs.tag }}
+          IN_BOARDS: ${{ github.event.inputs.boards }}
+          IN_REPLACE: ${{ github.event.inputs.replace }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag=${GITHUB_REF#refs/tags/}; else tag=$IN_TAG; fi
+          case "$tag" in *-tth[0-9]*) ;; *) echo "::error::not a 0.11.0-tthN tag: $tag"; exit 1 ;; esac
+          {
+            echo "tag=$tag"
+            echo "boards=${IN_BOARDS:-$DEFAULT_BOARDS}"
+            echo "replace=${IN_REPLACE:-false}"
+          } >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          submodules: true
+
+      - name: Source
+        id: src
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch -q --tags origin
+          version=$(git describe --dirty --always --tags)
+          [ "$version" = "$TAG" ] || { echo "::error::git describe says $version, not $TAG"; exit 1; }
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+      - name: Release exists?
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          REPLACE: ${{ steps.tag.outputs.replace }}
+        run: |
+          set -euo pipefail
+          api="$GITEA/api/v1/repos/$GITHUB_REPOSITORY"
+          auth="header = \"Authorization: token $TOKEN\""
+          id=$(curl -sS --config - "$api/releases/tags/$TAG" <<<"$auth" | jq -r '.id // empty')
+          if [ -n "$id" ]; then
+            [ "$REPLACE" = true ] || { echo "::error::release $TAG exists (id $id); set replace=true"; exit 1; }
+            curl -sSf --config - -X DELETE "$api/releases/$id" <<<"$auth"
+            echo "removed the old release of $TAG (the tag stays)"
+          fi
+
+      - name: Toolchain
+        run: |
+          set -euo pipefail
+          SUDO="$(command -v sudo || true)"
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            $SUDO apt-get update -qq
+            $SUDO apt-get install -y -qq cmake ninja-build
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q adafruit-nrfutil==0.5.3.post16 intelhex platformio
+          echo "$RUNNER_TEMP/venv/bin" >>"$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pio" pkg install -g -t "$ARM_GCC" >/dev/null
+          gcc=$(find "$HOME/.platformio/packages" -maxdepth 2 -path '*toolchain-gccarmnoneeabi*/bin' -type d | head -1)
+          "$gcc/arm-none-eabi-gcc" --version | head -1
+          echo "$gcc" >>"$GITHUB_PATH"
+
+      - name: Build
+        env:
+          BOARDS: ${{ steps.tag.outputs.boards }}
+        run: |
+          set -euo pipefail
+          [ ${#BL_PUBKEY} -eq 128 ] || { echo "::error::BL_PUBKEY: expected 64 bytes"; exit 1; }
+          qx=$(echo "${BL_PUBKEY:0:64}" | sed 's/../0x&,/g; s/,$//')
+          qy=$(echo "${BL_PUBKEY:64:64}" | sed 's/../0x&,/g; s/,$//')
+          out="$RUNNER_TEMP/out"
+          for b in $BOARDS; do
+            for v in plain locked; do
+              echo "::group::$b ($v)"
+              rm -rf "_build/build-$b"
+              if [ "$v" = locked ]; then
+                make BOARD="$b" APP_WRITES_SETTINGS=1 SIGNED_FW=1 SIGNED_FW_QX="$qx" SIGNED_FW_QY="$qy" \
+                  -j"$(nproc)" all
+              else
+                make BOARD="$b" APP_WRITES_SETTINGS=1 -j"$(nproc)" all
+              fi
+              d="$out/$b/$v"
+              mkdir -p "$d"
+              cp "_build/build-$b"/bootloader.elf "$d/"
+              cp "_build/build-$b"/*_s140_7.3.0.zip "_build/build-$b"/*_s140_7.3.0.hex "$d/"
+              cp "_build/build-$b"/update-*_nosd.uf2 "$d/"
+              echo "::endgroup::"
+            done
+          done
+
+      - name: Package
+        env:
+          BOARDS: ${{ steps.tag.outputs.boards }}
+          SHA: ${{ steps.src.outputs.sha }}
+          VERSION: ${{ steps.src.outputs.version }}
+        run: |
+          set -euo pipefail
+          dist="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$dist"
+          echo '{}' >"$dist/manifest.json"
+          for b in $BOARDS; do
+            for v in plain locked; do
+              o="$RUNNER_TEMP/out/$b/$v"
+              n="$b$([ "$v" = locked ] && echo .locked || true)"
+              cp "$(find "$o" -maxdepth 1 -name '*_s140_7.3.0.zip' | head -1)" "$dist/$n.zip"
+              cp "$(find "$o" -maxdepth 1 -name '*_s140_7.3.0.hex' | head -1)" "$dist/$n.hex"
+              arm-none-eabi-objcopy -O binary --gap-fill 0xff -j .text -j .ARM.exidx -j .data -j .bootloaderConfig \
+                "$o/bootloader.elf" "$dist/$n.bl.bin"
+              # the DFU package must carry exactly this bootloader after the SoftDevice
+              sd=$(unzip -p "$dist/$n.zip" manifest.json | jq -r '.manifest.softdevice_bootloader.sd_size')
+              unzip -p "$dist/$n.zip" sd_bl.bin | tail -c +"$((sd + 1))" | cmp - "$dist/$n.bl.bin"
+              if [ "$v" = locked ]; then
+                if strings -n 6 "$dist/$n.bl.bin" | grep -q 'INFO_UF2'; then
+                  echo "::error::$n: UF2 still in the locked image"
+                  exit 1
+                fi
+                strings -n 6 "$dist/$n.bl.bin" | grep -qF "$VERSION" \
+                  || { echo "::error::$n: version $VERSION not in the image"; exit 1; }
+                # the public key really is in the image
+                key=$(echo "$BL_PUBKEY" | xxd -r -p | od -An -tx1 | tr -d ' \n')
+                od -An -tx1 "$dist/$n.bl.bin" | tr -d ' \n' | grep -q "$key" \
+                  || { echo "::error::$n: BL_PUBKEY not found in the image"; exit 1; }
+                cp "$(find "$o" -maxdepth 1 -name 'update-*_nosd.uf2' | head -1)" "$dist/$n.update.uf2"
+              else
+                strings -n 8 "$dist/$n.bl.bin" | grep -qF "UF2 Bootloader $VERSION" \
+                  || { echo "::error::$n: version $VERSION not in the image"; exit 1; }
+              fi
+              jq --arg n "$n" --arg b "$b" --arg l "$v" --arg ver "$VERSION" \
+                '.boards[$n] = {board: $b, locked: ($l == "locked"), version: $ver, zip: ($n + ".zip"),
+                  hex: ($n + ".hex"), bl_bin: ($n + ".bl.bin")}' \
+                "$dist/manifest.json" >"$dist/m.tmp" && mv "$dist/m.tmp" "$dist/manifest.json"
+              echo "$n = $VERSION"
+            done
+          done
+          jq --arg c "$SHA" --arg r "$GITHUB_RUN_NUMBER" --arg t "$(date -u +%FT%TZ)" --arg k "$BL_PUBKEY" \
+            '.commit = $c | .run = $r | .built = $t | .flags = "APP_WRITES_SETTINGS=1; .locked: SIGNED_FW" | .locked_key = $k' \
+            "$dist/manifest.json" >"$dist/m.tmp" && mv "$dist/m.tmp" "$dist/manifest.json"
+          cd "$dist"
+          mapfile -t files < <(find . -maxdepth 1 -type f -printf '%f\n' | sort)
+          sums=$(sha256sum -- "${files[@]}")
+          printf '%s\n' "$sums" >SHA256SUMS
+          cat manifest.json SHA256SUMS
+
+      - name: Release
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ steps.src.outputs.sha }}
+        run: |
+          set -euo pipefail
+          api="$GITEA/api/v1/repos/$GITHUB_REPOSITORY"
+          auth="header = \"Authorization: token $TOKEN\""
+          body=$(printf 'Bootloader %s (commit %s), run %s. UNSIGNED: the signed packages are in tth/fw-signing (release nrf52-bootloader-%s).\n\n%s\n' \
+            "$TAG" "$SHA" "$GITHUB_RUN_NUMBER" "$TAG" "$(jq -r '.boards | to_entries[] | "\(.key) = \(.value.version)"' dist/manifest.json)")
+          jq -n --arg t "$TAG" --arg b "$body" '{tag_name: $t, name: $t, body: $b}' >"$RUNNER_TEMP/rel.json"
+          id=$(curl -sSf --config - -X POST -H 'Content-Type: application/json' \
+            --data-binary "@$RUNNER_TEMP/rel.json" "$api/releases" <<<"$auth" | jq -r .id)
+          for f in dist/*; do
+            curl -sSf --config - -X POST -F "attachment=@$f" \
+              "$api/releases/$id/assets?name=$(basename "$f")" <<<"$auth" >/dev/null
+            echo "uploaded $(basename "$f")"
+          done
+          echo "released $TAG (id $id)"
