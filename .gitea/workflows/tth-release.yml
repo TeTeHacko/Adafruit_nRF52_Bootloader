@@ -32,7 +32,7 @@ name: tth-release
       boards:
         description: "boards (src/boards/<b>), space separated"
         required: false
-        default: "xiao_nrf52840_ble xiao_nrf52840_ble_sense"
+        default: "xiao_nrf52840_ble xiao_nrf52840_ble_sense sensecap_solar_p1"
       replace:
         description: "replace an existing release of this tag"
         required: false
@@ -45,7 +45,7 @@ concurrency:
 env:
   GITEA: https://git.rfa.cz
   ARM_GCC: platformio/toolchain-gccarmnoneeabi@1.120301.0
-  DEFAULT_BOARDS: "xiao_nrf52840_ble xiao_nrf52840_ble_sense"
+  DEFAULT_BOARDS: "xiao_nrf52840_ble xiao_nrf52840_ble_sense sensecap_solar_p1"
   # public half of BL_SIGNING_KEY = keys/bl_allowed_key of tth/fw-signing (X || Y hex)
   BL_PUBKEY: 3f29c2f3eb7f3977504cde2148afbdeb656c6ab1bb77d33cf16868bdb79cae203d43bea9105eebf120a0ec447476e93f2ffd36c85535ee92358c77f8f481053d
 
@@ -130,14 +130,19 @@ jobs:
           qy=$(echo "${BL_PUBKEY:64:64}" | sed 's/../0x&,/g; s/,$//')
           out="$RUNNER_TEMP/out"
           for b in $BOARDS; do
+            # Solar masts have no reachable USB: without a valid app (after a SoftDevice +
+            # bootloader update, or a failed DFU) they come up in BLE OTA DFU; explicit USB
+            # requests (double reset, button, `dfu serial` / `dfu uf2`) stay on USB.
+            extra=()
+            [ "$b" = sensecap_solar_p1 ] && extra=(DEFAULT_TO_OTA_DFU=1 OTA_DFU_ONLY_WITHOUT_APP=1)
             for v in plain locked; do
               echo "::group::$b ($v)"
               rm -rf "_build/build-$b"
               if [ "$v" = locked ]; then
-                make BOARD="$b" APP_WRITES_SETTINGS=1 SIGNED_FW=1 SIGNED_FW_QX="$qx" SIGNED_FW_QY="$qy" \
+                make BOARD="$b" APP_WRITES_SETTINGS=1 "${extra[@]}" SIGNED_FW=1 SIGNED_FW_QX="$qx" SIGNED_FW_QY="$qy" \
                   -j"$(nproc)" all
               else
-                make BOARD="$b" APP_WRITES_SETTINGS=1 -j"$(nproc)" all
+                make BOARD="$b" APP_WRITES_SETTINGS=1 "${extra[@]}" -j"$(nproc)" all
               fi
               d="$out/$b/$v"
               mkdir -p "$d"
