@@ -596,7 +596,7 @@ uint32_t ble_dfu_bytes_rcvd_report(ble_dfu_t * p_dfu, uint32_t num_of_firmware_b
     {
         // Disconnected in the meantime, or notifications not enabled: same as no peer.
         err_code = NRF_SUCCESS;
-    }	
+    }
 
     return err_code;	
 }
@@ -647,7 +647,7 @@ uint32_t ble_dfu_pkts_rcpt_notify(ble_dfu_t * p_dfu, uint32_t num_of_firmware_by
     {
         // Disconnected in the meantime, or notifications not enabled: same as no peer.
         err_code = NRF_SUCCESS;
-    }	
+    }
 
     return err_code;	
 }
