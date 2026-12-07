@@ -222,6 +222,16 @@ int main(void) {
        bootloader_app_is_valid() && 
       !bootloader_dfu_sd_in_progress()) {
     PRINTF("App is valid\r\n");
+
+    // After a BLE OTA session (completed, aborted or timed out), reset instead of jumping
+    // straight into the app: the SoftDevice and the radio ran, and an app started on that
+    // leftover state can hang or come up with dead peripherals (suspected for SenseCAP Solar
+    // nodes whose LoRa radio stayed deaf after a BLE OTA until a reboot). GPREGRET is already
+    // cleared, so the next boot starts the app. As axxlabs/Adafruit_nRF52_Bootloader@fb5332a.
+    if (_ota_dfu) {
+      PRINTF("OTA done, resetting\r\n");
+      NVIC_SystemReset();
+    }
     if (is_sd_existed()) {
       // MBR forward IRQ to SD (if not already)
       if (!_sd_inited) mbr_init_sd();
