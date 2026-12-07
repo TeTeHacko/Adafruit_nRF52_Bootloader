@@ -30,14 +30,14 @@ disabled here; everything that can go upstream is offered there as a PR.
 | Ask for 30 ms without slave latency, no local latency during the erase (DFU about 2.4x faster) | open PR [#430](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/430) | yes |
 | `OTA_DFU_ONLY_WITHOUT_APP`: with `DEFAULT_TO_OTA_DFU`, only a missing app selects BLE OTA, USB requests stay on USB | open PR [#423](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/423) | merged; on for `sensecap_solar_p1` only |
 | `APP_WRITES_SETTINGS` (make/CMake option, off by default): the settings page stays out of the flash protection, the bootloader code and MBR params stay protected | - | yes |
-| Reset after a BLE OTA session instead of jumping straight into the app (an app started on the leftover SoftDevice/radio state can hang or come up with dead peripherals; as axxlabs `fb5332a`) | - | yes |
-| Board `sensecap_solar_p1` (LED P0.19, button P1.01; the XIAO definition's OTA button P0.03 is the LoRa DIO1 on this board), pins as in oltaco's OTAFIX fork | - | yes |
+| Reset after a BLE OTA session instead of jumping straight into the app (an app started on the leftover SoftDevice/radio state can hang or come up with dead peripherals; as [axxlabs@fb5332a](https://github.com/axxlabs/Adafruit_nRF52_Bootloader/commit/fb5332aba63252d3eee44abe0a6dda1b53798ebf)) | - | yes |
+| Board `sensecap_solar_p1` (LED P0.19, button P1.01; the XIAO definition's OTA button P0.03 is the LoRa DIO1 on this board), pins as in [oltaco's OTAFIX fork](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/tree/master/src/boards/sensecap_solar_p1) | - | yes |
 | Release workflow `.gitea/workflows/tth-release.yml` | - | yes |
 
 The BLE DFU changes were tested on XIAO nRF52840 boards and a SenseCAP Solar node: a
 5-hour soak of 148 DFUs from BlueZ (20 of them cut off on purpose, all recovered over
 BLE), DFUs from Android 9 (nRF Connect), and the bootloader swap itself over BLE from
-oltaco's OTAFIX 2.2 to `0.11.0-tth3`, on the bench (state checked over SWD) and then on a
+[oltaco's OTAFIX 2.2](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/0.9.2-OTAFIX2.2-BP1.3) to `0.11.0-tth3`, on the bench (state checked over SWD) and then on a
 mast. Details are in the PR descriptions.
 
 ## Releases
