@@ -177,7 +177,7 @@ jobs:
                 strings -n 6 "$dist/$n.bl.bin" | grep -qF "$VERSION" \
                   || { echo "::error::$n: version $VERSION not in the image"; exit 1; }
                 # the public key really is in the image
-                key=$(echo "$BL_PUBKEY" | xxd -r -p | od -An -tx1 | tr -d ' \n')
+                key=$BL_PUBKEY
                 od -An -tx1 "$dist/$n.bl.bin" | tr -d ' \n' | grep -q "$key" \
                   || { echo "::error::$n: BL_PUBKEY not found in the image"; exit 1; }
                 cp "$(find "$o" -maxdepth 1 -name 'update-*_nosd.uf2' | head -1)" "$dist/$n.update.uf2"
