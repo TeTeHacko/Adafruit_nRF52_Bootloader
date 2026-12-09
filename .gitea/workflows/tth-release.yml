@@ -1,7 +1,7 @@
 # TTH fork only (git.rfa.cz/tth-pub/nrf52-bootloader); skipped anywhere else.
 #
 # Builds the bootloader of our fleet from a tag (0.11.0-tthN) and publishes it
-# as a release of that tag, UNSIGNED: signing is done by tth/fw-signing (it
+# as a release of that tag, UNSIGNED: signing is done by tth-pub/fw-signing (it
 # holds the keys and nothing else). No secret is used here.
 #
 # Per board <b> (with APP_WRITES_SETTINGS: the app's OTA writes the settings page):
@@ -13,7 +13,8 @@
 #                        DFU packages signed with the key of BL_PUBKEY below
 #   <b>.locked.update.uf2  self-update that moves an unlocked UF2 bootloader to it
 #   manifest.json, SHA256SUMS
-# tth/fw-signing then adds <b>[.locked].blsigned.zip (the only way a LOCKED
+# tth-pub/fw-signing (workflow `sign`, source tth-pub/nrf52-bootloader) then
+# adds to THIS release <b>[.locked].blsigned.zip (the only way a LOCKED
 # board takes a new bootloader) and signs SHA256SUMS.
 #
 # Toolchain as upstream CI: arm-gcc 12.3 (xPack via PlatformIO's package),
@@ -46,7 +47,7 @@ env:
   GITEA: https://git.rfa.cz
   ARM_GCC: platformio/toolchain-gccarmnoneeabi@1.120301.0
   DEFAULT_BOARDS: "xiao_nrf52840_ble xiao_nrf52840_ble_sense sensecap_solar_p1"
-  # public half of BL_SIGNING_KEY = keys/bl_allowed_key of tth/fw-signing (X || Y hex)
+  # public half of BL_SIGNING_KEY = keys/bl_allowed_key of tth-pub/fw-signing (X || Y hex)
   BL_PUBKEY: 3f29c2f3eb7f3977504cde2148afbdeb656c6ab1bb77d33cf16868bdb79cae203d43bea9105eebf120a0ec447476e93f2ffd36c85535ee92358c77f8f481053d
 
 jobs:
@@ -215,7 +216,7 @@ jobs:
           set -euo pipefail
           api="$GITEA/api/v1/repos/$GITHUB_REPOSITORY"
           auth="header = \"Authorization: token $TOKEN\""
-          body=$(printf 'Bootloader %s (commit %s), run %s. UNSIGNED: the signed packages are in tth/fw-signing (release nrf52-bootloader-%s).\n\n%s\n' \
+          body=$(printf 'Bootloader %s (commit %s), run %s. UNSIGNED until tth-pub/fw-signing adds the signed packages here (its release nrf52-bootloader-%s).\n\n%s\n' \
             "$TAG" "$SHA" "$GITHUB_RUN_NUMBER" "$TAG" "$(jq -r '.boards | to_entries[] | "\(.key) = \(.value.version)"' dist/manifest.json)")
           jq -n --arg t "$TAG" --arg b "$body" '{tag_name: $t, name: $t, body: $b}' >"$RUNNER_TEMP/rel.json"
           id=$(curl -sSf --config - -X POST -H 'Content-Type: application/json' \
