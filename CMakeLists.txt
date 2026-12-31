@@ -31,6 +31,7 @@ option(OTA_DFU_ONLY_WITHOUT_APP "With DEFAULT_TO_OTA_DFU, only a missing app sel
 option(SIGNED_FW "Enable signed firmware verification" OFF)
 option(APP_WRITES_SETTINGS "Leave the settings page out of the flash protection (app self-update)" OFF)
 option(APP_ROLLBACK "Take a self-updated app back when it does not confirm itself (needs APP_WRITES_SETTINGS)" OFF)
+option(LTO "Link-time optimization: about 4 kB smaller" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
 set(SIGNED_FW_QX "" CACHE STRING "Public key Qx (comma-separated bytes)")
@@ -200,6 +201,16 @@ include(CheckCCompilerFlag)
 check_c_compiler_flag(-fno-ipa-modref HAS_FNO_IPA_MODREF)
 if (HAS_FNO_IPA_MODREF)
   target_compile_options(bootloader PUBLIC -fno-ipa-modref)
+endif ()
+
+if (LTO)
+  target_compile_options(bootloader PUBLIC -flto)
+  # the code is generated at link time: the options it depends on have to be there, too
+  target_link_options(bootloader PUBLIC -flto -Os -fno-builtin -fshort-enums -fno-strict-aliasing
+    -ffunction-sections -fdata-sections -Werror)
+  if (HAS_FNO_IPA_MODREF)
+    target_link_options(bootloader PUBLIC -fno-ipa-modref)
+  endif ()
 endif ()
 
 target_compile_definitions(bootloader PUBLIC
