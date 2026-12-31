@@ -32,6 +32,9 @@ __attribute__((used, section(".bootloaderCaps"))) const fwr_caps bootloader_caps
 #ifdef SIGNED_FW
            | FWR_CAP_LOCKED
 #endif
+#ifdef LDFU
+           | FWR_CAP_LDFU
+#endif
   ,
   .reserved = 0xFFFFFFFFUL,
 };

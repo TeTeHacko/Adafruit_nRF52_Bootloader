@@ -39,6 +39,12 @@ uint32_t bootloader_init(void);
  */
 bool bootloader_must_reset_to_self(void);
 
+/**@brief Function for starting radio DFU (LDFU) and waiting until it ends.
+ *
+ * @param[in]  idle_ms        How long to wait for an updater, 0 = the default of LDFU.
+ */
+uint32_t bootloader_radio_dfu_start(uint32_t idle_ms);
+
 /**@brief Function for validating application region in flash.
  * @retval     true          If Application region is valid.
  * @retval     false         If Application region is not valid.

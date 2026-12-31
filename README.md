@@ -31,6 +31,7 @@ disabled here; everything that can go upstream is offered there as a PR.
 | `OTA_DFU_ONLY_WITHOUT_APP`: with `DEFAULT_TO_OTA_DFU`, only a missing app selects BLE OTA, USB requests stay on USB | open PR [#423](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/423) | merged; on for `sensecap_solar_p1` only |
 | `APP_WRITES_SETTINGS` (make/CMake option, off by default): the settings page stays out of the flash protection, the bootloader code and MBR params stay protected | - | yes |
 | `APP_ROLLBACK` (make/CMake option, off by default, not in any release; needs `APP_WRITES_SETTINGS`, nRF52840 with a P25Q16H on P0.20-P0.25): a self-updated application gets one start under a 180 s watchdog and has to confirm itself, otherwise the previous image is copied back from the external flash; an update cut half way is undone the same way (`src/rollback`, host test `make -C test/rollback`) | - | prototype |
+| `LDFU` (make/CMake option, off by default; needs `APP_ROLLBACK`, a board with `ldfu_board.h`): takes the application over LoRa, too ([LDFU](https://github.com/mesh-cz/LDFU) protocol 2, from the [LDFU bootloader](https://github.com/mesh-cz/ldfu-bootloader) 1.1.0, `src/ldfu`, simulator `make -C test/ldfu run`), see [below](#every-way-in-one-bootloader) | - | prototype |
 | `LTO` (make/CMake option, off by default): link time optimization, about 4 KB smaller | - | prototype |
 | Reset after a BLE OTA session instead of jumping straight into the app (an app started on the leftover SoftDevice/radio state can hang or come up with dead peripherals; as [axxlabs@fb5332a](https://github.com/axxlabs/Adafruit_nRF52_Bootloader/commit/fb5332aba63252d3eee44abe0a6dda1b53798ebf)) | - | yes |
 | Board `sensecap_solar_p1` (LED P0.19, button P1.01; the XIAO definition's OTA button P0.03 is the LoRa DIO1 on this board), pins as in [oltaco's OTAFIX fork](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/tree/master/src/boards/sensecap_solar_p1) | - | yes |
@@ -41,6 +42,36 @@ The BLE DFU changes were tested on XIAO nRF52840 boards and a SenseCAP Solar nod
 BLE), DFUs from Android 9 (nRF Connect), and the bootloader swap itself over BLE from
 [oltaco's OTAFIX 2.2](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/0.9.2-OTAFIX2.2-BP1.3) to `0.11.0-tth3`, on the bench (state checked over SWD) and then on a
 mast. Details are in the PR descriptions.
+
+## Every way in one bootloader
+
+`APP_WRITES_SETTINGS=1 APP_ROLLBACK=1 LDFU=1 LTO=1` gives USB (UF2, serial), BLE DFU, LDFU and
+the rollback of a self-updated application in one image. The application finds out from the
+structure at `0xFD900` (bits: rollback, LDFU); the version stays `0.11.0-tthN`.
+
+**With a valid application** the bootloader starts it. `GPREGRET` `0xA8` alone means BLE DFU as
+before; `0xA8` with an LDFU hand-over block in RAM, or a valid LDFU request in the settings page,
+means LDFU. An LDFU session nobody starts goes back to the application after 10 minutes.
+
+**Without a valid application**, in this order:
+
+1. rollback, when the external flash holds the previous image and the record says so;
+2. an explicit request (double reset, button, `GPREGRET`) goes where it always went;
+3. otherwise the ways take turns, with a reset between them: USB (only with USB power, 5 s for a
+   host to enumerate it; not with `DEFAULT_TO_OTA_DFU`), BLE DFU for 60 s, LDFU for 60 s. A way
+   somebody uses goes on; the 6 minute inactivity timer of the DFU core ends an abandoned one.
+
+After 20 rounds (40 minutes and more) without USB power each round is followed by a pause of
+10 minutes with the radios asleep, so a node on a battery is reachable for 2 minutes in every 12
+and does not empty the battery in between. USB power ends the pause.
+
+An interrupted LDFU transfer leaves its session token in the settings page (`0xFF800`): LDFU then
+takes only a START that proves this token, and the first turn is LDFU. **Without an application and
+without that token anybody in radio range can send an application**, exactly as with the LDFU
+bootloader 1.1.0 (and as with BLE DFU); a build with `SIGNED_FW` takes only a signed one on every way.
+
+Not taken over from LDFU 1.1.0: the update of the bootloader itself by radio (START mode `0x02` is
+refused), use BLE or USB.
 
 ## Releases
 

@@ -36,6 +36,10 @@
 #include "tusb.h"
 #endif
 
+#ifdef LDFU
+#include "ldfu_transport.h"
+#endif
+
 /**@brief Enumeration for specifying current bootloader status.
  */
 typedef enum
@@ -143,6 +147,10 @@ static void wait_for_events(void)
     // Event received. Process it from the scheduler.
     app_sched_execute();
 
+#ifdef LDFU
+    ldfu_transport_task();
+#endif
+
 #ifdef NRF_USBD
     // skip if usb is not inited ( e.g OTA / finializing sd/bootloader )
     if ( tusb_inited() )
@@ -229,6 +237,10 @@ static void bootloader_settings_save(bootloader_settings_t * p_settings)
   if ( is_ota() )
   {
     uint32_t err_code;
+#ifdef LDFU
+    ldfu_record_t kept;   // read before the page is erased
+    bool const have_rec = p_settings->bank_0 == BANK_INVALID_APP && ldfu_record_keep(p_settings, &kept);
+#endif
     while(1) {
       err_code = pstorage_clear(&m_bootsettings_handle, sizeof(bootloader_settings_t));
       if (err_code != NRF_ERROR_NO_MEM) {
@@ -259,11 +271,26 @@ static void bootloader_settings_save(bootloader_settings_t * p_settings)
       }
     }
     APP_ERROR_CHECK(err_code);
+
+#ifdef LDFU
+    // A BLE DFU over an application that radio DFU left unfinished: its token stays until there is a valid one
+    // again. Only for the erase (BANK_INVALID_APP): after the other saves the first stored item ends the session.
+    // Without room in the queue it is not kept.
+    static ldfu_record_t rec;
+    if (have_rec) {
+      rec = kept;
+      (void) pstorage_store(&m_bootsettings_handle, (uint8_t *) &rec, sizeof(rec), LDFU_RECORD_OFFSET);
+    }
+#endif
   }
   else
   {
+#ifdef LDFU
+    ldfu_settings_write(p_settings);   // keeps the LDFU token record in the same page
+#else
     nrfx_nvmc_page_erase(BOOTLOADER_SETTINGS_ADDRESS);
     nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS, (uint32_t *) p_settings, sizeof(bootloader_settings_t) / 4);
+#endif
 
     pstorage_callback_handler(&m_bootsettings_handle, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_settings, sizeof(bootloader_settings_t));
   }
@@ -346,6 +373,12 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     {
       err_code = dfu_transport_ble_close();
     }else
+#ifdef LDFU
+    if ( is_radio_dfu() )
+    {
+      err_code = ldfu_transport_close();
+    }else
+#endif
     {
       err_code = dfu_transport_serial_close();
     }
@@ -393,6 +426,13 @@ uint32_t bootloader_init(void)
 }
 
 
+#ifdef LDFU
+// APP_TIMER_TICKS() of a value that is no constant links a 64-bit division (0.8 kB); good for up to 1000 s
+#define STARTUP_TICKS(ms) ((ms) * 4096u / 125u)
+#else
+#define STARTUP_TICKS(ms) APP_TIMER_TICKS(ms)
+#endif
+
 uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout_on_usb)
 {
   uint32_t err_code;
@@ -407,6 +447,14 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
 
   if ( ota )
   {
+#ifdef LDFU
+    // One of the ways taken in turn without an application: go on to the next unless somebody connects
+    if ( timeout_ms )
+    {
+      app_timer_create(&_dfu_startup_timer, APP_TIMER_MODE_SINGLE_SHOT, dfu_startup_timer_handler);
+      app_timer_start(_dfu_startup_timer, STARTUP_TICKS(timeout_ms), NULL);
+    }
+#endif
     err_code = dfu_transport_ble_update_start();
   }else
   {
@@ -416,7 +464,7 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
     if ( timeout_ms )
     {
       app_timer_create(&_dfu_startup_timer, APP_TIMER_MODE_SINGLE_SHOT, dfu_startup_timer_handler);
-      app_timer_start(_dfu_startup_timer, APP_TIMER_TICKS(timeout_ms), NULL);
+      app_timer_start(_dfu_startup_timer, STARTUP_TICKS(timeout_ms), NULL);
     }
 
     err_code = dfu_transport_serial_update_start();
@@ -426,6 +474,22 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
 
   return err_code;
 }
+
+#ifdef LDFU
+uint32_t bootloader_radio_dfu_start(uint32_t idle_ms)
+{
+  uint32_t err_code = dfu_init();
+  VERIFY_SUCCESS(err_code);
+
+  // A radio that does not answer: back at once, the caller resets
+  err_code = ldfu_transport_update_start(idle_ms);
+  VERIFY_SUCCESS(err_code);
+
+  wait_for_events();
+
+  return NRF_SUCCESS;
+}
+#endif
 
 void bootloader_app_start(void)
 {

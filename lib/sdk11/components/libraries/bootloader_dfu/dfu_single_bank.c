@@ -306,6 +306,17 @@ uint32_t dfu_init(void)
 }
 
 
+#ifdef LDFU
+void dfu_restart(void)
+{
+    m_init_packet_length = 0;
+    m_image_crc          = 0;
+    m_data_received      = 0;
+    m_dfu_state          = DFU_STATE_IDLE;
+}
+#endif
+
+
 void dfu_register_callback(dfu_callback_t callback_handler)
 {
     m_data_pkt_cb = callback_handler;

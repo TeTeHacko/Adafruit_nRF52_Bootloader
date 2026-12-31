@@ -47,6 +47,11 @@ uint32_t dfu_init(void);
  */
 void dfu_register_callback(dfu_callback_t callback_handler);
 
+/**@brief Function for going back to the idle state for a new radio session (LDFU). dfu_init() would
+ *        register one more pstorage instance each time.
+ */
+void dfu_restart(void);
+
 /**@brief Function for setting the DFU image size. 
  *
  * @details Function sets the DFU image size. This function must be called when an update is started 

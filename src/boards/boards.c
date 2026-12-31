@@ -189,6 +189,28 @@ void board_teardown(void) {
   board_teardown2();
 }
 
+#ifdef LDFU
+void board_sleep_1s(void) {
+  SysTick->CTRL = 0;
+  led_pwm_teardown();
+  NVIC_DisableIRQ(RTC1_IRQn);
+  NRF_RTC1->TASKS_STOP = 1;
+
+  // RTC2 at 8 Hz wakes the CPU through its pending bit (SEVONPEND), without a handler. LFCLK runs since board_init()
+  NRF_RTC2->PRESCALER = 4095;
+  NRF_RTC2->INTENSET = RTC_INTENSET_TICK_Msk;
+  NRF_RTC2->TASKS_START = 1;
+  SCB->SCR |= SCB_SCR_SEVONPEND_Msk;
+
+  for (uint32_t i = 0; i < 8; i++) {
+    while (!NRF_RTC2->EVENTS_TICK) __WFE();
+    NRF_RTC2->EVENTS_TICK = 0;
+    (void) NRF_RTC2->EVENTS_TICK;
+    NVIC_ClearPendingIRQ(RTC2_IRQn);
+  }
+}
+#endif
+
 //--------------------------------------------------------------------+
 // Display
 //--------------------------------------------------------------------+

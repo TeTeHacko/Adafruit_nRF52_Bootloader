@@ -27,6 +27,9 @@
 #include "flash_nrf5x.h"
 #include "boards.h"
 #include "dfu_types.h"
+#ifdef LDFU
+#include "ldfu/ldfu_transport.h"
+#endif
 
 #define FLASH_CACHE_INVALID_ADDR  0xffffffff
 
@@ -42,9 +45,21 @@ void flash_nrf5x_erase (uint32_t dst, uint32_t len)
         uint32_t const addr = page_addr + i * CODE_PAGE_SIZE;
         PRINTF("Erase 0x%08lX\r\n", addr);
         nrfx_nvmc_page_erase(addr);
+#ifdef LDFU
+        ldfu_wdt_feed();   // radio DFU erases up to ~18 s in one go
+#endif
     }
 }
 
+
+#ifdef LDFU
+// Drop the cached page without writing it (a new radio session erases the image area; the cached page belongs to
+// the session before it).
+void flash_nrf5x_discard (void)
+{
+    _fl_addr = FLASH_CACHE_INVALID_ADDR;
+}
+#endif
 
 void flash_nrf5x_flush (bool need_erase)
 {

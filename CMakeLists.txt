@@ -31,6 +31,7 @@ option(OTA_DFU_ONLY_WITHOUT_APP "With DEFAULT_TO_OTA_DFU, only a missing app sel
 option(SIGNED_FW "Enable signed firmware verification" OFF)
 option(APP_WRITES_SETTINGS "Leave the settings page out of the flash protection (app self-update)" OFF)
 option(APP_ROLLBACK "Take a self-updated app back when it does not confirm itself (needs APP_WRITES_SETTINGS)" OFF)
+option(LDFU "Radio DFU over the SX1262, next to BLE and USB DFU (needs APP_ROLLBACK, boards with ldfu_board.h)" OFF)
 option(LTO "Link-time optimization: about 4 kB smaller" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
@@ -83,6 +84,20 @@ if (APP_ROLLBACK)
     target_include_directories(bootloader PUBLIC
       ${TCRYPT_DIR}/include
     )
+  endif ()
+endif ()
+
+if (LDFU)
+  target_sources(bootloader PUBLIC
+    src/ldfu/ldfu_radio.c
+    src/ldfu/ldfu_radio_port_nrf.c
+    src/ldfu/ldfu_sha256.c
+    src/ldfu/ldfu_transport.c
+  )
+  target_include_directories(bootloader PUBLIC src/ldfu)
+  target_compile_definitions(bootloader PUBLIC LDFU)
+  if (DEFINED LDFU_TX_POWER_DBM)
+    target_compile_definitions(bootloader PUBLIC LDFU_TX_POWER_DBM=${LDFU_TX_POWER_DBM})
   endif ()
 endif ()
 

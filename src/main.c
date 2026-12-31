@@ -62,6 +62,10 @@
 #ifdef APP_ROLLBACK
 #include "rollback/rollback.h"
 #endif
+#ifdef LDFU
+#include "ldfu/ldfu_transport.h"
+#include "ldfu/ldfu_radio_port.h"
+#endif
 
 #include "pstorage_platform.h"
 #include "nrf_mbr.h"
@@ -97,7 +101,8 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 
 /* Magic that written to NRF_POWER->GPREGRET by application when it wish to go into DFU
  * - DFU_MAGIC_OTA_APPJUM        : used by BLEDfu service, SD is already inited
- * - DFU_MAGIC_OTA_RESET         : entered by soft reset, SD is not inited yet
+ * - DFU_MAGIC_OTA_RESET         : entered by soft reset, SD is not inited yet. With the hand-over block of
+ *                                 `start ldfu ota` in RAM (LDFU builds): radio DFU, no SD at all
  * - DFU_MAGIC_SERIAL_ONLY_RESET : with CDC interface only
  * - DFU_MAGIC_UF2_RESET         : with CDC and MSC interfaces
  * - DFU_MAGIC_SKIP              : skip DFU entirely including double reset delay,
@@ -128,6 +133,65 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 #define BLEGAP_EVENT_LENGTH             12
 #define BLEGATTS_HVN_QSIZE              12
 #define BLEGATTC_WRCMD_QSIZE            2
+
+#ifdef LDFU
+#ifndef APP_ROLLBACK
+#error "LDFU needs APP_ROLLBACK: the application finds radio DFU in its capability marker"
+#endif
+#if defined(DEFAULT_TO_OTA_DFU) && !defined(OTA_DFU_ONLY_WITHOUT_APP)
+#error "LDFU with DEFAULT_TO_OTA_DFU needs OTA_DFU_ONLY_WITHOUT_APP"
+#endif
+
+/* Without a valid application, and with nothing asked for, the ways in take turns, a reset between them:
+ * USB (only with VBUS, and not where DEFAULT_TO_OTA_DFU is set), BLE, LDFU. A way somebody uses goes on; the
+ * inactivity timer of the DFU core (6 min) ends one that was left. The first rounds follow at once. After them,
+ * on battery, every round is followed by a pause, so that a node nobody comes for does not drain it: 2 minutes
+ * in 12 on, and never more than 11 minutes away from the next BLE or LDFU window.
+ * The round is counted in NOINIT RAM behind the BLE peer data: kept over the resets, gone with the power.
+ */
+#define NO_APP_WINDOW_MS                60000
+#define NO_APP_USB_MS                   5000       // for a host to enumerate the bootloader
+#ifndef NO_APP_ROUNDS_AT_ONCE
+#define NO_APP_ROUNDS_AT_ONCE           20
+#endif
+#ifndef NO_APP_PAUSE_S
+#define NO_APP_PAUSE_S                  600
+#endif
+#define NO_APP_MEM                      ((uint32_t*) 0x20007FC0)
+#define NO_APP_MAGIC                    0x4E4F4150 // "NOAP"
+
+enum { WAY_USB, WAY_BLE, WAY_LDFU, WAY_COUNT };
+
+static bool usb_powered(void) {
+  return NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk;
+}
+
+// The way of this start; the next start gets the one after it.
+static uint32_t no_app_way(void) {
+  uint32_t n = NO_APP_MEM[1];
+  if (NO_APP_MEM[0] != (NO_APP_MAGIC ^ n)) {
+    n = ldfu_record_present() ? WAY_LDFU : WAY_USB; // cut in the middle of a radio DFU: its updater may still be there
+  }
+#ifdef DEFAULT_TO_OTA_DFU
+  if (n % WAY_COUNT == WAY_USB) n++;
+#else
+  if (n % WAY_COUNT == WAY_USB && !usb_powered()) n++;
+#endif
+  if (n % WAY_COUNT == WAY_BLE && !is_sd_existed()) n++;
+  NO_APP_MEM[1] = n + 1;
+  NO_APP_MEM[0] = NO_APP_MAGIC ^ (n + 1);
+  return n % WAY_COUNT;
+}
+
+// After a radio window, the last of a round.
+static void no_app_pause(void) {
+  if (NO_APP_MEM[1] / WAY_COUNT < NO_APP_ROUNDS_AT_ONCE) return;
+  for (uint32_t s = 0; s < NO_APP_PAUSE_S && !usb_powered(); s++) {
+    ldfu_wdt_feed();
+    board_sleep_1s();
+  }
+}
+#endif
 
 //--------------------------------------------------------------------+
 //
@@ -215,6 +279,16 @@ int main(void) {
   // Return when DFU process is complete (or not entered at all)
   check_dfu_mode();
 
+#ifdef LDFU
+  // After radio DFU everything starts from a reset: nothing it used stays set up. GPREGRET and the hand-over block
+  // are cleared, so a valid application starts next.
+  if (is_radio_dfu()) {
+    ldfu_port_deinit();
+    if (!bootloader_app_is_valid()) no_app_pause();
+    NVIC_SystemReset();
+  }
+#endif
+
   // Check if we must reenter the bootloader after reset, instead of 
   // launching the user application
   bool bootloader_must_be_reentered = bootloader_must_reset_to_self();
@@ -289,13 +363,23 @@ static bool dfu_requested(void) {
 #endif
 
 static void check_dfu_mode(void) {
-  uint32_t const gpregret = NRF_POWER->GPREGRET;
+  uint32_t gpregret = NRF_POWER->GPREGRET;
+
+#ifdef LDFU
+  // `start ldfu ota` leaves a request in flash (it survives a power-on reset, too) and a block in RAM next to 0xA8.
+  // 0xA8 without the block is the request for BLE DFU.
+  if (ldfu_request_take()) gpregret = DFU_MAGIC_OTA_RESET;
+  bool radio_dfu = (gpregret == DFU_MAGIC_OTA_RESET) && ldfu_params_present();
+  if (radio_dfu) NRF_POWER->GPREGRET = 0;
+#else
+  bool const radio_dfu = false;
+#endif
 
   // SD is already Initialized in case of BOOTLOADER_DFU_OTA_MAGIC
   _sd_inited = (gpregret == DFU_MAGIC_OTA_APPJUM);
 
   // Start Bootloader in BLE OTA mode
-  _ota_dfu = (gpregret == DFU_MAGIC_OTA_APPJUM) || (gpregret == DFU_MAGIC_OTA_RESET);
+  _ota_dfu = !radio_dfu && ((gpregret == DFU_MAGIC_OTA_APPJUM) || (gpregret == DFU_MAGIC_OTA_RESET));
 
   // Serial only mode
   bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
@@ -304,8 +388,8 @@ static void check_dfu_mode(void) {
 
   bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
 
-  // start either serial, uf2 or ble
-  bool dfu_start = _ota_dfu || serial_only_dfu || uf2_dfu ||
+  // start either serial, uf2, ble or radio
+  bool dfu_start = _ota_dfu || radio_dfu || serial_only_dfu || uf2_dfu ||
                    (((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin);
 
   // Clear GPREGRET if it is our values
@@ -333,11 +417,17 @@ static void check_dfu_mode(void) {
   bool const valid_app = bootloader_app_is_valid();
   bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
 
+#ifdef LDFU
+  bool const take_turns = !valid_app && !dfu_start;
+#endif
+
   if (!just_start_app && APP_ASKS_FOR_SINGLE_TAP_RESET()) {
     dfu_start = 1;
   }
 
-#if defined(DEFAULT_TO_OTA_DFU) && defined(OTA_DFU_ONLY_WITHOUT_APP)
+#if defined(LDFU)
+  // The way in without an application is chosen below, after the double reset detection
+#elif defined(DEFAULT_TO_OTA_DFU) && defined(OTA_DFU_ONLY_WITHOUT_APP)
   // Variant of DEFAULT_TO_OTA_DFU: only a missing or invalid app selects OTA DFU. Explicit USB requests
   // (double reset, DFU button, the app's UF2 or serial-only DFU request) still start USB DFU, so the UF2
   // drive stays reachable while a device with no valid app can still be recovered over BLE.
@@ -360,7 +450,11 @@ static void check_dfu_mode(void) {
 #endif
 
   // App mode: Double Reset detection or DFU startup for nrf52832
+#ifdef LDFU
+  if (!(just_start_app || dfu_start)) { // without an application, too: a double reset asks for USB
+#else
   if (!(just_start_app || dfu_start || !valid_app)) {
+#endif
 #ifdef NRF52832_XXAA
     /* Even DFU is not active, we still force an 1000 ms dfu serial mode when startup
      * to support auto programming from Arduino IDE
@@ -384,6 +478,19 @@ static void check_dfu_mode(void) {
     (*dbl_reset_mem) = 0;
   }
 
+#ifdef LDFU
+  uint32_t const way = take_turns ? no_app_way() : WAY_COUNT;
+  if (way == WAY_BLE) _ota_dfu = true;
+  if (way == WAY_LDFU) radio_dfu = true;
+
+  if (radio_dfu) {
+    led_state(STATE_BLE_DISCONNECTED);
+    ldfu_params_take();
+    bootloader_radio_dfu_start(take_turns ? NO_APP_WINDOW_MS : 0);
+    return;
+  }
+#endif
+
   // Enter DFU mode accordingly to input
   if (dfu_start || !valid_app) {
     if (_ota_dfu) {
@@ -397,6 +504,11 @@ static void check_dfu_mode(void) {
     }
 
     // Initiate an update of the firmware.
+#ifdef LDFU
+    if (take_turns) {
+      bootloader_dfu_start(_ota_dfu, _ota_dfu ? NO_APP_WINDOW_MS : NO_APP_USB_MS, true);
+    } else
+#endif
     if (APP_ASKS_FOR_SINGLE_TAP_RESET() || uf2_dfu || serial_only_dfu) {
       // If USB is not enumerated in 3s (eg. because we're running on battery), we restart into app.
       bootloader_dfu_start(_ota_dfu, 3000, true);
@@ -591,6 +703,9 @@ uint32_t proc_ble(void) {
 
         // Remember someone connected to BLE
         _ota_was_connected = true;
+#ifdef LDFU
+        bootloader_dfu_activity_mark();
+#endif
         led_state(STATE_BLE_CONNECTED);
         break;
       }

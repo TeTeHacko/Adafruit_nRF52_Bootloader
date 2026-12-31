@@ -104,6 +104,11 @@ bool button_pressed(uint32_t pin);
 
 bool is_ota(void);
 
+#ifdef LDFU
+// Low power, LEDs off, for one second. Ends what board_init() started: only a reset may follow.
+void board_sleep_1s(void);
+#endif
+
 //--------------------------------------------------------------------+
 // Display
 //--------------------------------------------------------------------+
