@@ -4,7 +4,8 @@
 # as a release of that tag, UNSIGNED: signing is done by tth/fw-signing (it
 # holds the keys and nothing else). No secret is used here.
 #
-# Per board <b> (with APP_WRITES_SETTINGS: the app's OTA writes the settings page):
+# Per board <b>, with every way of an update in one image (README.md): APP_WRITES_SETTINGS
+# (the app's OTA writes the settings page), APP_ROLLBACK, LDFU, LTO:
 #   <b>.zip              DFU package, SoftDevice + bootloader
 #   <b>.hex              bootloader + SoftDevice (SWD)
 #   <b>.bl.bin           the bootloader alone, as it sits at 0xF4000 (SWD; the
@@ -16,7 +17,8 @@
 # tth/fw-signing then adds <b>[.locked].blsigned.zip (the only way a LOCKED
 # board takes a new bootloader) and signs SHA256SUMS.
 #
-# Toolchain as upstream CI: arm-gcc 12.3 (xPack via PlatformIO's package),
+# Toolchain: arm-gcc 14.2 (xPack via PlatformIO's package), the one the combined
+# image was tested with; 12.3 of upstream CI makes it about 0.9 KB larger.
 # adafruit-nrfutil 0.5.3.post16. A release is immutable: building a tag that
 # already has one fails unless `replace` is set.
 name: tth-release
@@ -44,8 +46,10 @@ concurrency:
 
 env:
   GITEA: https://git.rfa.cz
-  ARM_GCC: platformio/toolchain-gccarmnoneeabi@1.120301.0
+  ARM_GCC: platformio/toolchain-gccarmnoneeabi@1.140201.0
   DEFAULT_BOARDS: "xiao_nrf52840_ble xiao_nrf52840_ble_sense sensecap_solar_p1"
+  BL_FLAGS: "APP_WRITES_SETTINGS=1 APP_ROLLBACK=1 LDFU=1 LTO=1"
+  BL_MIN_FREE: 1024   # bytes of the 38912 (0xF4000-0xFD7FF) to stay free
   # public half of BL_SIGNING_KEY = keys/bl_allowed_key of tth/fw-signing (X || Y hex)
   BL_PUBKEY: 3f29c2f3eb7f3977504cde2148afbdeb656c6ab1bb77d33cf16868bdb79cae203d43bea9105eebf120a0ec447476e93f2ffd36c85535ee92358c77f8f481053d
 
@@ -139,13 +143,16 @@ jobs:
               echo "::group::$b ($v)"
               rm -rf "_build/build-$b"
               if [ "$v" = locked ]; then
-                make BOARD="$b" APP_WRITES_SETTINGS=1 "${extra[@]}" SIGNED_FW=1 SIGNED_FW_QX="$qx" SIGNED_FW_QY="$qy" \
+                make BOARD="$b" $BL_FLAGS "${extra[@]}" SIGNED_FW=1 SIGNED_FW_QX="$qx" SIGNED_FW_QY="$qy" \
                   -j"$(nproc)" all
               else
-                make BOARD="$b" APP_WRITES_SETTINGS=1 "${extra[@]}" -j"$(nproc)" all
+                make BOARD="$b" $BL_FLAGS "${extra[@]}" -j"$(nproc)" all
               fi
               d="$out/$b/$v"
               mkdir -p "$d"
+              used=$(arm-none-eabi-size -A "_build/build-$b/bootloader.elf" | awk '/^\.(text|data|ARM\.exidx|ARM\.extab)/{t+=$2} END{print t}')
+              echo "$b ($v): $used B, $((38912 - used)) B free"
+              [ $((38912 - used)) -ge "$BL_MIN_FREE" ] || { echo "::error::$b ($v): less than $BL_MIN_FREE B free"; exit 1; }
               cp "_build/build-$b"/bootloader.elf "$d/"
               cp "_build/build-$b"/*_s140_7.3.0.zip "_build/build-$b"/*_s140_7.3.0.hex "$d/"
               cp "_build/build-$b"/update-*_nosd.uf2 "$d/"
@@ -169,7 +176,7 @@ jobs:
               n="$b$([ "$v" = locked ] && echo .locked || true)"
               cp "$(find "$o" -maxdepth 1 -name '*_s140_7.3.0.zip' | head -1)" "$dist/$n.zip"
               cp "$(find "$o" -maxdepth 1 -name '*_s140_7.3.0.hex' | head -1)" "$dist/$n.hex"
-              arm-none-eabi-objcopy -O binary --gap-fill 0xff -j .text -j .ARM.exidx -j .data -j .bootloaderConfig \
+              arm-none-eabi-objcopy -O binary --gap-fill 0xff -j .text -j .ARM.exidx -j .data -j .bootloaderConfig -j .bootloaderCaps \
                 "$o/bootloader.elf" "$dist/$n.bl.bin"
               # the DFU package must carry exactly this bootloader after the SoftDevice
               sd=$(unzip -p "$dist/$n.zip" manifest.json | jq -r '.manifest.softdevice_bootloader.sd_size')
@@ -197,8 +204,8 @@ jobs:
               echo "$n = $VERSION"
             done
           done
-          jq --arg c "$SHA" --arg r "$GITHUB_RUN_NUMBER" --arg t "$(date -u +%FT%TZ)" --arg k "$BL_PUBKEY" \
-            '.commit = $c | .run = $r | .built = $t | .flags = "APP_WRITES_SETTINGS=1; .locked: SIGNED_FW" | .locked_key = $k' \
+          jq --arg c "$SHA" --arg r "$GITHUB_RUN_NUMBER" --arg t "$(date -u +%FT%TZ)" --arg k "$BL_PUBKEY" --arg f "$BL_FLAGS" \
+            '.commit = $c | .run = $r | .built = $t | .flags = $f + "; .locked: SIGNED_FW" | .locked_key = $k' \
             "$dist/manifest.json" >"$dist/m.tmp" && mv "$dist/m.tmp" "$dist/manifest.json"
           cd "$dist"
           mapfile -t files < <(find . -maxdepth 1 -type f -printf '%f\n' | sort)
