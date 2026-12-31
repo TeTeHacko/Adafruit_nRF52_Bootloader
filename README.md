@@ -99,7 +99,8 @@ afterwards.
 - **BLE:** legacy DFU of `<board>.zip` with START type 3 (SoftDevice + bootloader), e.g.
   the Nordic DFU library (nRF Connect). `sensecap_solar_p1` then comes up in BLE OTA
   (`AdaDFU`, at the app's address + 1) and takes the application the same way; the XIAO
-  builds come up in USB DFU.
+  builds come up in USB DFU. With `LDFU` every board comes up as described in
+  [Every way in one bootloader](#every-way-in-one-bootloader): BLE OTA for 60 s in every round.
 - **SWD:** after `reset halt` (the ACL is cleared only by a reset), write `<board>.bl.bin`
   at `0xF4000`; read the settings page (`0xFF000`) first and keep it.
 
