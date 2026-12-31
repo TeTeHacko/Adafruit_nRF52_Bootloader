@@ -59,6 +59,9 @@
 #include "nrf_error.h"
 
 #include "boards.h"
+#ifdef APP_ROLLBACK
+#include "rollback/rollback.h"
+#endif
 
 #include "pstorage_platform.h"
 #include "nrf_mbr.h"
@@ -142,6 +145,9 @@ bool is_ota(void) {
 }
 
 static void check_dfu_mode(void);
+#ifdef APP_ROLLBACK
+static bool dfu_requested(void);
+#endif
 static uint32_t ble_stack_init(void);
 
 // The SoftDevice must only be initialized if a chip reset has occurred.
@@ -200,6 +206,11 @@ int main(void) {
     led_state(STATE_WRITING_FINISHED);
   }
 
+#ifdef APP_ROLLBACK
+  // Before check_dfu_mode(): an application cut half way would keep the node in DFU
+  if (!dfu_requested()) rollback_restore_if_due();
+#endif
+
   // Check all inputs and enter DFU if needed
   // Return when DFU process is complete (or not entered at all)
   check_dfu_mode();
@@ -240,6 +251,10 @@ int main(void) {
       disable_softdevice();
     }
 
+#ifdef APP_ROLLBACK
+    rollback_before_app();
+#endif
+
     // clear in case we kept DFU_DBL_RESET_APP there
     (*dbl_reset_mem) = 0;
 
@@ -258,6 +273,20 @@ int main(void) {
   
   NVIC_SystemReset();
 }
+
+#ifdef APP_ROLLBACK
+// The explicit requests of check_dfu_mode(). Changes nothing.
+static bool dfu_requested(void) {
+  uint32_t const gpregret = NRF_POWER->GPREGRET;
+  if (gpregret == DFU_MAGIC_OTA_RESET || gpregret == DFU_MAGIC_SERIAL_ONLY_RESET || gpregret == DFU_MAGIC_UF2_RESET) {
+    return true;
+  }
+#ifdef BUTTON_DFU
+  if (button_pressed(BUTTON_DFU)) return true;
+#endif
+  return (*dbl_reset_mem) == DFU_DBL_RESET_MAGIC && (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk);
+}
+#endif
 
 static void check_dfu_mode(void) {
   uint32_t const gpregret = NRF_POWER->GPREGRET;

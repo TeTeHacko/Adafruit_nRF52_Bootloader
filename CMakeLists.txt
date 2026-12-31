@@ -30,6 +30,7 @@ option(DEFAULT_TO_OTA_DFU "Default to OTA DFU instead of Serial DFU" OFF)
 option(OTA_DFU_ONLY_WITHOUT_APP "With DEFAULT_TO_OTA_DFU, only a missing app selects OTA DFU; double reset and app DFU requests stay on USB" OFF)
 option(SIGNED_FW "Enable signed firmware verification" OFF)
 option(APP_WRITES_SETTINGS "Leave the settings page out of the flash protection (app self-update)" OFF)
+option(APP_ROLLBACK "Take a self-updated app back when it does not confirm itself (needs APP_WRITES_SETTINGS)" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
 set(SIGNED_FW_QX "" CACHE STRING "Public key Qx (comma-separated bytes)")
@@ -68,6 +69,20 @@ if (SIGNED_FW)
   target_include_directories(bootloader PUBLIC
     ${TCRYPT_DIR}/include
   )
+endif ()
+
+if (APP_ROLLBACK)
+  target_sources(bootloader PUBLIC src/rollback/rollback.c)
+  target_compile_definitions(bootloader PUBLIC APP_ROLLBACK)
+  if (NOT SIGNED_FW)
+    target_sources(bootloader PUBLIC
+      ${TCRYPT_DIR}/source/sha256.c
+      ${TCRYPT_DIR}/source/utils.c
+    )
+    target_include_directories(bootloader PUBLIC
+      ${TCRYPT_DIR}/include
+    )
+  endif ()
 endif ()
 
 target_sources(bootloader PUBLIC

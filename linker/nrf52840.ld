@@ -53,6 +53,12 @@ SECTIONS
     KEEP(*(.bootloaderConfig))
   } > BOOTLOADER_CONFIG
 
+  /* What the application may ask of this bootloader, src/rollback (APP_ROLLBACK). */
+  .bootloaderCaps 0xFD900 :
+  {
+    KEEP(*(.bootloaderCaps))
+  } > BOOTLOADER_CONFIG
+
   /* Place the bootloader settings page in flash. */
   .bootloaderSettings(NOLOAD) :
   {
