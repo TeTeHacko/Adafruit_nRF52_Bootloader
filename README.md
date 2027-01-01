@@ -90,9 +90,13 @@ in one image (above), up to `tth4` with `APP_WRITES_SETTINGS` only:
 - `<board>.locked.*`: the same built with `SIGNED_FW`: no UF2, takes only signed
   packages; `.locked.update.uf2` moves an unlocked UF2 bootloader to it.
 
-The signed copies (`<board>[.locked].blsigned.zip`, the only packages a locked board
-accepts) and a signed `SHA256SUMS` are in the releases `nrf52-bootloader-<tag>` of
-https://git.rfa.cz/tth-pub/fw-signing.
+The release is built unsigned; https://git.rfa.cz/tth-pub/fw-signing (workflow
+`sign`, which holds the key) then adds to the same release the signed copies
+(`<board>[.locked].blsigned.zip`, the only packages a locked board accepts),
+`provenance.json`, and a `SHA256SUMS` over every file with its signature
+`SHA256SUMS.sig` (namespace `meshcore-fw`, signer in `keys/fw_allowed_signers`
+of fw-signing). Releases up to `0.11.0-tth4` have them only in the fw-signing
+release `nrf52-bootloader-<tag>`, which every signed tag still gets.
 
 ## Updating the bootloader
 
