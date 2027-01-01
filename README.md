@@ -30,9 +30,9 @@ disabled here; everything that can go upstream is offered there as a PR.
 | Ask for 30 ms without slave latency, no local latency during the erase (DFU about 2.4x faster) | open PR [#430](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/430) | yes |
 | `OTA_DFU_ONLY_WITHOUT_APP`: with `DEFAULT_TO_OTA_DFU`, only a missing app selects BLE OTA, USB requests stay on USB | open PR [#423](https://github.com/adafruit/Adafruit_nRF52_Bootloader/pull/423) | merged; on for `sensecap_solar_p1` only |
 | `APP_WRITES_SETTINGS` (make/CMake option, off by default): the settings page stays out of the flash protection, the bootloader code and MBR params stay protected | - | yes |
-| `APP_ROLLBACK` (make/CMake option, off by default, not in any release; needs `APP_WRITES_SETTINGS`, nRF52840 with a P25Q16H on P0.20-P0.25): a self-updated application gets one start under a 180 s watchdog and has to confirm itself, otherwise the previous image is copied back from the external flash; an update cut half way is undone the same way (`src/rollback`, host test `make -C test/rollback`) | - | prototype |
-| `LDFU` (make/CMake option, off by default; needs `APP_ROLLBACK`, a board with `ldfu_board.h`): takes the application over LoRa, too ([LDFU](https://github.com/mesh-cz/LDFU) protocol 2, from the [LDFU bootloader](https://github.com/mesh-cz/ldfu-bootloader) 1.1.0, `src/ldfu`, simulator `make -C test/ldfu run`), see [below](#every-way-in-one-bootloader) | - | prototype |
-| `LTO` (make/CMake option, off by default): link time optimization, about 4 KB smaller | - | prototype |
+| `APP_ROLLBACK` (make/CMake option, off by default, in releases from `0.11.0-tth5` on; needs `APP_WRITES_SETTINGS`, nRF52840 with a P25Q16H on P0.20-P0.25): a self-updated application gets one start under a 180 s watchdog and has to confirm itself, otherwise the previous image is copied back from the external flash; an update cut half way is undone the same way (`src/rollback`, host test `make -C test/rollback`) | - | prototype |
+| `LDFU` (make/CMake option, off by default, in releases from `0.11.0-tth5` on; needs `APP_ROLLBACK`, a board with `ldfu_board.h`): takes the application over LoRa, too ([LDFU](https://github.com/mesh-cz/LDFU) protocol 2, from the [LDFU bootloader](https://github.com/mesh-cz/ldfu-bootloader) 1.1.0, `src/ldfu`, simulator `make -C test/ldfu run`), see [below](#every-way-in-one-bootloader) | - | prototype |
+| `LTO` (make/CMake option, off by default, in releases from `0.11.0-tth5` on): link time optimization, about 4 KB smaller | - | prototype |
 | Reset after a BLE OTA session instead of jumping straight into the app (an app started on the leftover SoftDevice/radio state can hang or come up with dead peripherals; as [axxlabs@fb5332a](https://github.com/axxlabs/Adafruit_nRF52_Bootloader/commit/fb5332aba63252d3eee44abe0a6dda1b53798ebf)) | - | yes |
 | Board `sensecap_solar_p1` (LED P0.19, button P1.01; the XIAO definition's OTA button P0.03 is the LoRa DIO1 on this board), pins as in [oltaco's OTAFIX fork](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/tree/master/src/boards/sensecap_solar_p1) | - | yes |
 | Release workflow `.gitea/workflows/tth-release.yml` | - | yes |
@@ -73,11 +73,16 @@ bootloader 1.1.0 (and as with BLE DFU); a build with `SIGNED_FW` takes only a si
 Not taken over from LDFU 1.1.0: the update of the bootloader itself by radio (START mode `0x02` is
 refused), use BLE or USB.
 
+State of `0.11.0-tth5`: every way was tried once on a XIAO nRF52840 and a SenseCAP Solar, plain and
+locked (UF2 and CDC on a XIAO Sense), LDFU at -9 dBm on one table. Not tried: a real power cut, a
+node on its battery only, LDFU over a distance at the 22 dBm the releases use (`LDFU_TX_POWER_DBM`).
+
 ## Releases
 
 https://git.rfa.cz/tth-pub/nrf52-bootloader/releases (mirrored with the signed packages to
 https://github.com/TeTeHacko/Adafruit_nRF52_Bootloader/releases), per board (`xiao_nrf52840_ble`,
-`xiao_nrf52840_ble_sense`, `sensecap_solar_p1`), all with `APP_WRITES_SETTINGS`:
+`xiao_nrf52840_ble_sense`, `sensecap_solar_p1`), from `0.11.0-tth5` on with every way
+in one image (above), up to `tth4` with `APP_WRITES_SETTINGS` only:
 
 - `<board>.zip`: SoftDevice + bootloader DFU package (serial or BLE DFU),
 - `<board>.hex`: SoftDevice + bootloader for a programmer,
